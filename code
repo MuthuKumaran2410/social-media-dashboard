@@ -1,0 +1,172 @@
+/*
+Social Media Dashboard – All in One File Demo
+Run:  node socialMediaDashboard.js
+Then open: http://localhost:4000
+*/
+
+import express from 'express';
+import cors from 'cors';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = 4000;
+const JWT_SECRET = 'demo-secret';
+
+// Middlewares
+app.use(cors());
+app.use(express.json());
+
+// --- In-memory “DB” ---
+let users = []; // {id,name,email,passwordHash}
+let scheduledPosts = [];
+
+// --- Auth endpoints ---
+app.post('/api/auth/register', async (req, res) => {
+  const { name, email, password } = req.body;
+  const hash = await bcrypt.hash(password, 10);
+  const id = users.length + 1;
+  users.push({ id, name, email, passwordHash: hash });
+  res.json({ message: 'User registered' });
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const { email, password } = req.body;
+  const user = users.find(u => u.email === email);
+  if (!user) return res.status(401).json({ error: 'Invalid' });
+  const ok = await bcrypt.compare(password, user.passwordHash);
+  if (!ok) return res.status(401).json({ error: 'Invalid' });
+  const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
+  res.json({ token, user: { id: user.id, name: user.name } });
+});
+
+// --- Metrics endpoint ---
+app.get('/api/metrics', (req, res) => {
+  res.json({
+    twitter: { followers: 1200, impressions: 45000 },
+    instagram: { followers: 3000, likes: 900 }
+  });
+});
+
+// --- Scheduler endpoint ---
+app.post('/api/scheduler', (req, res) => {
+  const { platform, content, scheduleTime } = req.body;
+  scheduledPosts.push({ platform, content, scheduleTime });
+  res.json({ message: `Post scheduled on ${platform} at ${scheduleTime}` });
+});
+
+// --- Serve a simple frontend ---
+app.get('/', (req, res) => {
+  res.send(`
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Social Media Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <h1>Social Media Dashboard</h1>
+  <div>
+    <h2>Register</h2>
+    <input id="name" placeholder="Name">
+    <input id="email" placeholder="Email">
+    <input id="password" placeholder="Password" type="password">
+    <button onclick="register()">Register</button>
+  </div>
+
+  <div>
+    <h2>Login</h2>
+    <input id="loginEmail" placeholder="Email">
+    <input id="loginPassword" placeholder="Password" type="password">
+    <button onclick="login()">Login</button>
+  </div>
+
+  <div>
+    <h2>Metrics</h2>
+    <button onclick="loadMetrics()">Load Metrics</button>
+    <canvas id="myChart" width="400" height="200"></canvas>
+  </div>
+
+  <div>
+    <h2>Schedule Post</h2>
+    <select id="platform">
+      <option value="twitter">Twitter</option>
+      <option value="instagram">Instagram</option>
+    </select>
+    <textarea id="content" placeholder="Post content"></textarea>
+    <input id="time" type="datetime-local">
+    <button onclick="schedule()">Schedule</button>
+  </div>
+
+<script>
+let token = '';
+
+async function register(){
+  const name=document.getElementById('name').value;
+  const email=document.getElementById('email').value;
+  const password=document.getElementById('password').value;
+  await fetch('/api/auth/register',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name,email,password})
+  });
+  alert('Registered!');
+}
+
+async function login(){
+  const email=document.getElementById('loginEmail').value;
+  const password=document.getElementById('loginPassword').value;
+  const res=await fetch('/api/auth/login',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email,password})
+  });
+  const data=await res.json();
+  if(data.token){
+    token=data.token;
+    alert('Logged in!');
+  } else alert('Invalid credentials');
+}
+
+async function loadMetrics(){
+  const res=await fetch('/api/metrics');
+  const data=await res.json();
+  drawChart(data);
+}
+
+function drawChart(data){
+  const ctx=document.getElementById('myChart').getContext('2d');
+  new Chart(ctx,{
+    type:'bar',
+    data:{
+      labels:['Twitter Followers','Instagram Followers'],
+      datasets:[{
+        label:'Followers',
+        data:[data.twitter.followers,data.instagram.followers],
+        backgroundColor:['#1DA1F2','#E1306C']
+      }]
+    }
+  });
+}
+
+async function schedule(){
+  const platform=document.getElementById('platform').value;
+  const content=document.getElementById('content').value;
+  const time=document.getElementById('time').value;
+  await fetch('/api/scheduler',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({platform,content,scheduleTime:time})
+  });
+  alert('Post scheduled!');
+}
+</script>
+</body>
+</html>
+  `);
+});
+
+app.listen(PORT, () => console.log('Server running at http://localhost:' + PORT));
